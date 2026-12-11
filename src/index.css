@@ -1,3 +1,23 @@
 @import "tailwindcss";
 /* The mockup sits at the repo root, outside src/, so point Tailwind at it explicitly. */
 @source "../chronoload_mobile_app_mockup.tsx";
+
+/* V2 animations. V1 used `animate-fade-in`, but no such class existed, so
+   toasts and sheets popped in with no animation. */
+@keyframes cl-fade-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.animate-fade-in { animation: cl-fade-in 0.25s ease-out both; }
+
+/* Tune feedback: the wave card glows briefly after every change */
+@keyframes cl-flash {
+  0% { box-shadow: 0 0 0 0 rgba(132, 116, 212, 0); }
+  30% { box-shadow: 0 0 0 4px rgba(132, 116, 212, 0.35); }
+  100% { box-shadow: 0 0 0 0 rgba(132, 116, 212, 0); }
+}
+.animate-flash { animation: cl-flash 0.9s ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in, .animate-flash { animation: none; }
+}
