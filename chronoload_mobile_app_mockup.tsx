@@ -33,6 +33,22 @@ import {
   Trash2,
   Undo2
 } from 'lucide-react';
+import {
+  EFFORTS,
+  OUTCOMES,
+  TEST_MAE,
+  TRAINED_ON,
+  TYPICAL_DAY,
+  brainMatch,
+  checkinsToCsv,
+  explainClarity,
+  outcomeValue,
+  personalClarity,
+  personalFit,
+  personalMatch,
+  predictClarity,
+  predictSession
+} from './src/model';
 
 // ==========================================
 // INITIAL MIND-FRIENDLY TASK QUEUE
@@ -44,9 +60,6 @@ const INITIAL_TASKS = [
     effortType: 'Deep Flow',
     emoji: '🔮',
     durationMins: 45,
-    idealClarity: 90,
-    bestTrait: 'analytical',
-    window: [9, 11.5], // best time window in decimal hours (shifted by chronotype)
     completed: false
   },
   {
@@ -55,9 +68,6 @@ const INITIAL_TASKS = [
     effortType: 'Deep Flow',
     emoji: '🧩',
     durationMins: 50,
-    idealClarity: 86,
-    bestTrait: 'analytical',
-    window: [9.5, 12],
     completed: false
   },
   {
@@ -66,9 +76,6 @@ const INITIAL_TASKS = [
     effortType: 'Steady Rhythm',
     emoji: '🌿',
     durationMins: 35,
-    idealClarity: 74,
-    bestTrait: 'creative',
-    window: [17, 19.5],
     completed: false
   },
   {
@@ -77,9 +84,6 @@ const INITIAL_TASKS = [
     effortType: 'Steady Rhythm',
     emoji: '📖',
     durationMins: 30,
-    idealClarity: 70,
-    bestTrait: 'creative',
-    window: [16.5, 19],
     completed: false
   },
   {
@@ -88,9 +92,6 @@ const INITIAL_TASKS = [
     effortType: 'Light & Cozy',
     emoji: '🍵',
     durationMins: 15,
-    idealClarity: 38,
-    bestTrait: 'gentle',
-    window: [14, 16],
     completed: false
   },
   {
@@ -99,9 +100,6 @@ const INITIAL_TASKS = [
     effortType: 'Light & Cozy',
     emoji: '🧺',
     durationMins: 20,
-    idealClarity: 42,
-    bestTrait: 'gentle',
-    window: [13.5, 15.5],
     completed: false
   },
   {
@@ -110,11 +108,19 @@ const INITIAL_TASKS = [
     effortType: 'Light & Cozy',
     emoji: '✨',
     durationMins: 15,
-    idealClarity: 30,
-    bestTrait: 'gentle',
-    window: [20.5, 22.5],
     completed: false
   }
+];
+
+// Words the Auto-Tagger looks for (start of a word, lower case, no accents)
+const DEEP_WORDS = [
+  'proof', 'prove', 'debug', 'code', 'coding', 'python', 'java', 'algorithm', 'calculus', 'model',
+  'math', 'exam', 'solve', 'exercise', 'homework', 'statistic',
+  'αποδειξ', 'κωδικ', 'αλγοριθμ', 'μαθηματικ', 'ασκησ', 'εξετασ', 'προγραμματ'
+];
+const LIGHT_WORDS = [
+  'email', 'e-mail', 'mail', 'reply', 'tidy', 'clean', 'organi', 'schedule', 'receipt', 'call',
+  'buy', 'print', 'απαντησ', 'καθαρ', 'τακτοποι', 'οργανωσ', 'αγορ', 'τηλεφων', 'εκτυπωσ'
 ];
 
 // Friendly Time-of-Day Presets
@@ -176,81 +182,102 @@ const EFFORT_STYLES = {
 
 // V2: default settings per effort type. Used by the Auto-Tagger, and when the
 // user overrides the Auto-Tagger's guess (feedback: "let me change a suggestion").
+// V3: only the emoji and a typical length. How much clarity a task needs and its best
+// time window are no longer typed in by hand: the trained models work them out.
 const EFFORT_DEFAULTS = {
-  'Deep Flow': { emoji: '🔮', idealClarity: 88, durationMins: 45, window: [9, 11.5] },
-  'Steady Rhythm': { emoji: '🌿', idealClarity: 72, durationMins: 30, window: [17, 19.5] },
-  'Light & Cozy': { emoji: '🍵', idealClarity: 40, durationMins: 15, window: [14, 16] }
+  'Deep Flow': { emoji: '🔮', durationMins: 45 },
+  'Steady Rhythm': { emoji: '🌿', durationMins: 30 },
+  'Light & Cozy': { emoji: '🍵', durationMins: 15 }
 };
 
 // V2: chronotype, asked in the welcome tour and editable in Tune
 // (feedback: "ask a few questions about me for more personal suggestions").
-// It shifts the whole daily rhythm earlier or later, in hours.
+// It is one of the inputs of the trained clarity model.
 const CHRONOTYPES = [
-  { id: 'early', label: 'Early bird', icon: '🌅', shift: -1 },
-  { id: 'middle', label: 'In between', icon: '🌤️', shift: 0 },
-  { id: 'owl', label: 'Night owl', icon: '🦉', shift: 1.5 }
+  { id: 'early', label: 'Early bird', icon: '🌅' },
+  { id: 'middle', label: 'In between', icon: '🌤️' },
+  { id: 'owl', label: 'Night owl', icon: '🦉' }
 ];
-
-// A "typical day", drawn as the dashed comparison line in Tune
-const BASELINE_INPUTS = {
-  sleepHours: 7.5,
-  sleepQuality: 'Restorative',
-  dayLoad: 'Moderate',
-  boostMatcha: false,
-  boostWalk: false,
-  boostNap: false
-};
 
 const SLEEP_MIN = 3.0; // V1 stopped at 5.0h (feedback: "let me enter less than 5 hours")
 const SLEEP_MAX = 9.5;
 const TOUR_KEY = 'chronoload.v2.tourSeen';
 const CHRONO_KEY = 'chronoload.v2.chronotype';
+// V3: everything below survives a page refresh. It stays in this browser only.
+const TASKS_KEY = 'chronoload.v3.tasks';
+const DAY_KEY = 'chronoload.v3.day';
+const CLARITY_LOG_KEY = 'chronoload.v3.clarityCheckins';
+const SESSION_LOG_KEY = 'chronoload.v3.sessionCheckins';
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-// =========================================================
-// PREDICTIVE MODEL — a pure function, so the app can also show
-// *how* each number was calculated (V2 "ⓘ" explanations)
-// =========================================================
-function clarityBreakdown(h, p) {
-  const s = p.chronoShift || 0;
-  // Natural two-process circadian wave, shifted by chronotype:
-  // morning peak, after-lunch dip, evening second wind, night wind-down
-  const morningPeak = 33 * Math.exp(-Math.pow((h - (9.5 + s)) / 2.5, 2));
-  const middayDip = -24 * Math.exp(-Math.pow((h - (14.5 + s)) / 1.9, 2));
-  const eveningFlow = 21 * Math.exp(-Math.pow((h - (18.0 + s)) / 2.4, 2));
-  const nightWindDown = -38 / (1 + Math.exp(-(h - (20.6 + s)) * 1.25));
-  const rhythm = 62 + morningPeak + middayDip + eveningFlow + nightWindDown;
+// Local calendar day, e.g. "2026-12-24"
+const today = () => new Date().toLocaleDateString('en-CA');
 
-  // Sleep duration & quality
-  const sleep = (p.sleepHours - 7.5) * 6.2;
-  const quality =
-    p.sleepQuality === 'Restorative' ? 4 : p.sleepQuality === 'Okay' ? 0 : -8;
-
-  // Schedule load; a back-to-back day drains more as the afternoon goes on.
-  // (V1 used Math.max here, so the drain never applied after 11 AM.)
-  const load =
-    (p.dayLoad === 'Light Day' ? 4 : p.dayLoad === 'Moderate' ? 0 : -9) +
-    (p.dayLoad === 'Back-to-Back' ? Math.min(0, (h - 11) * -0.8) : 0);
-
-  // Gentle micro-boosts
-  const boosts =
-    (p.boostMatcha ? 11 * Math.exp(-Math.pow((h - (14.2 + s)) / 2.3, 2)) : 0) +
-    (p.boostWalk ? 9 * Math.exp(-Math.pow((h - (15.2 + s)) / 3.2, 2)) : 0) +
-    (p.boostNap && h >= 14.0 + s
-      ? 11 * Math.exp(-Math.pow((h - (17.5 + s)) / 4.2, 2))
-      : 0);
-
-  const raw = rhythm + sleep + quality + load + boosts;
-  return { rhythm, sleep, quality, load, boosts, raw, clarity: Math.round(clamp(raw, 16, 98)) };
+function load(key, fallback) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    return saved ?? fallback;
+  } catch {
+    return fallback; // private mode or damaged data: start fresh
+  }
 }
 
-// [9, 11.5] -> "9:00 AM – 11:30 AM", shifted by the user's chronotype
-function formatWindow(win: number[], shift = 0) {
-  const [start, end] = win;
-  return `${formatFriendlyTime(clamp(start + shift, 6, 23))} – ${formatFriendlyTime(
-    clamp(end + shift, 6, 23)
-  )}`;
+// useState that is also saved in the browser
+function useSaved(key, init) {
+  const [value, setValue] = useState(init);
+  useEffect(() => {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      /* private mode: keep it for this visit only */
+    }
+  }, [key, value]);
+  return [value, setValue];
 }
+
+// "Done today" only holds today's tasks
+const loadTasks = () => {
+  const saved = load(TASKS_KEY, INITIAL_TASKS);
+  if (!Array.isArray(saved)) return INITIAL_TASKS;
+  return saved.filter((t) => !t.completed || t.completedOn === today());
+};
+
+const loadList = (key) => {
+  const saved = load(key, []);
+  return Array.isArray(saved) ? saved : [];
+};
+
+// Sleep, schedule and boosts describe one day, so a new day starts from the defaults
+const loadDay = () => {
+  const saved = load(DAY_KEY, null);
+  return saved && saved.date === today() ? { ...TYPICAL_DAY, ...saved } : { ...TYPICAL_DAY };
+};
+
+const formatWindow = ([start, end]: number[]) =>
+  `${formatFriendlyTime(start)} – ${formatFriendlyTime(end)}`;
+
+// V3: the 2 hours of today's predicted wave in which the recommender scores a task highest
+const WINDOW_STEPS = 4; // half hours
+function bestWindow(wave, effortType, durationMins, personal) {
+  const score = wave.map((p) => brainMatch(p.clarity, effortType, durationMins, personal));
+  let best = 0;
+  let bestSum = -1;
+  for (let i = 0; i + WINDOW_STEPS < wave.length; i++) {
+    let sum = 0;
+    for (let j = i; j <= i + WINDOW_STEPS; j++) sum += score[j];
+    if (sum > bestSum + 1e-9) {
+      bestSum = sum;
+      best = i;
+    }
+  }
+  return [wave[best].hour, wave[best + WINDOW_STEPS].hour];
+}
+
+// Slider colours (see .cl-range in index.css)
+const rangeStyle = (accent, percent) =>
+  ({ '--accent': accent, '--fill': `${percent}%` }) as React.CSSProperties;
+
+const HOURS = Array.from({ length: 35 }, (_, i) => 6 + i * 0.5); // 6:00 to 23:00
 
 // =========================================================
 // ENERGY WAVE CHART (shared by Rhythm and, new in V2, Tune)
@@ -504,11 +531,12 @@ const ambient = (() => {
 
 // Format decimal hour (e.g. 14.5 -> "2:30 PM")
 function formatFriendlyTime(decimalHour) {
-  const hrs24 = Math.floor(decimalHour);
-  const mins = Math.round((decimalHour - hrs24) * 60);
+  const total = Math.round(decimalHour * 60); // V3: 9.999 is 10:00, not 9:00
+  const hrs24 = Math.floor(total / 60);
+  const mins = total % 60;
   const period = hrs24 >= 12 ? 'PM' : 'AM';
   const hrs12 = hrs24 % 12 === 0 ? 12 : hrs24 % 12;
-  const mStr = String(mins === 60 ? 0 : mins).padStart(2, '0');
+  const mStr = String(mins).padStart(2, '0');
   return `${hrs12}:${mStr} ${period}`;
 }
 
@@ -656,13 +684,16 @@ export default function App() {
   // Interactive Time Scrubber (6.0 = 6:00 AM to 23.0 = 11:00 PM)
   const [currentHour, setCurrentHour] = useState(9.5);
 
-  // Predictive Model Inputs (Tune Tab + Home Quick Boosts)
-  const [sleepHours, setSleepHours] = useState(7.5);
-  const [sleepQuality, setSleepQuality] = useState('Restorative'); // 'Restless' | 'Okay' | 'Restorative'
-  const [dayLoad, setDayLoad] = useState('Moderate'); // 'Light Day' | 'Moderate' | 'Back-to-Back'
-  const [boostMatcha, setBoostMatcha] = useState(false);
-  const [boostWalk, setBoostWalk] = useState(false);
-  const [boostNap, setBoostNap] = useState(false);
+  // Predictive Model Inputs (Tune Tab + Home Quick Boosts), saved for today
+  const [day, setDay] = useSaved(DAY_KEY, loadDay);
+  const { sleepHours, sleepQuality, dayLoad, matcha, walk, nap } = day;
+  const updateDay = (change) =>
+    setDay((d) => ({
+      ...d,
+      ...(typeof change === 'function' ? change(d) : change),
+      date: today()
+    }));
+  const setSleepHours = (f) => updateDay((d) => ({ sleepHours: f(d.sleepHours) }));
   const [chronotype, setChronotype] = useState(() => {
     try {
       return localStorage.getItem(CHRONO_KEY) || 'middle';
@@ -673,7 +704,7 @@ export default function App() {
   const [tunePing, setTunePing] = useState(0); // bumps on every Tune change → feedback
 
   // Queue & Auto-Tagger State
-  const [tasks, setTasks] = useState(INITIAL_TASKS);
+  const [tasks, setTasks] = useSaved(TASKS_KEY, loadTasks);
   const [effortFilter, setEffortFilter] = useState('All'); // 'All' | 'Deep Flow' | 'Steady Rhythm' | 'Light & Cozy'
   const [newTaskInput, setNewTaskInput] = useState('');
   const [draftTaskPreview, setDraftTaskPreview] = useState(null);
@@ -687,8 +718,14 @@ export default function App() {
   const [ambientSound, setAmbientSound] = useState('Rain'); // 'Rain' | 'Brown Noise' | 'Quiet'
   const [muted, setMuted] = useState(false);
   const [showReflectionSheet, setShowReflectionSheet] = useState(false);
-  const [learnedSessions, setLearnedSessions] = useState(24);
-  const [personalFitScore, setPersonalFitScore] = useState(94);
+  const [sprint, setSprint] = useState(null); // V3: the day and hour when the session started
+  const [extraMins, setExtraMins] = useState(0); // V3: "+5m" makes the session longer
+
+  // V3: the user's own check-ins. The app learns from them, and they can be exported
+  // as CSV with the same columns as the training data.
+  const [clarityLog, setClarityLog] = useSaved(CLARITY_LOG_KEY, () => loadList(CLARITY_LOG_KEY));
+  const [sessionLog, setSessionLog] = useSaved(SESSION_LOG_KEY, () => loadList(SESSION_LOG_KEY));
+  const [feltClarity, setFeltClarity] = useState(null); // check-in slider, null = closed
 
   // Trigger gentle toast message, optionally with an action such as "Undo"
   const notify = (msg, action = null) => {
@@ -709,50 +746,54 @@ export default function App() {
     }
   }, [chronotype]);
 
-  // Sprint timer tick
+  // Sprint timer. V3: follows the real clock, because browsers slow down timers in
+  // background tabs and the old "+1 every second" lost time there.
   useEffect(() => {
     if (!isRunning) return;
-    const interval = setInterval(() => {
-      setElapsedSecs((prev) => prev + 1);
-    }, 1000);
+    const startedAt = Date.now() - elapsedSecs * 1000;
+    const tick = () => setElapsedSecs(Math.floor((Date.now() - startedAt) / 1000));
+    const interval = setInterval(tick, 500);
     return () => clearInterval(interval);
-  }, [isRunning]);
+  }, [isRunning, sprint]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // =========================================================
   // 1. PREDICTIVE COGNITIVE RHYTHM MODEL (6:00 AM – 11:00 PM)
   // =========================================================
   const chronoInfo = CHRONOTYPES.find((c) => c.id === chronotype) || CHRONOTYPES[1];
-  const chronoShift = chronoInfo.shift;
 
-  // Everything the model needs, in one object (see clarityBreakdown above)
+  // Everything the trained model needs, in one object
   const modelInputs = useMemo(
-    () => ({ sleepHours, sleepQuality, dayLoad, boostMatcha, boostWalk, boostNap, chronoShift }),
-    [sleepHours, sleepQuality, dayLoad, boostMatcha, boostWalk, boostNap, chronoShift]
+    () => ({ chronotype, sleepHours, sleepQuality, dayLoad, matcha, walk, nap }),
+    [chronotype, sleepHours, sleepQuality, dayLoad, matcha, walk, nap]
   );
+
+  // V3: what the check-ins say about this user compared with the average person
+  const clarityShift = useMemo(() => personalClarity(clarityLog), [clarityLog]);
+  const matchShift = useMemo(
+    () =>
+      Object.fromEntries(EFFORTS.map((e) => [e, personalMatch(sessionLog, e, clarityShift)])),
+    [sessionLog, clarityShift]
+  );
+  const fitScore = useMemo(() => personalFit(clarityLog), [clarityLog]);
+  const checkinCount = clarityLog.length + sessionLog.length;
 
   const predictAtHour = useMemo(
-    () => (h) => ({ hour: h, clarity: clarityBreakdown(h, modelInputs).clarity }),
-    [modelInputs]
+    () => (h) => ({ hour: h, clarity: Math.round(predictClarity(h, modelInputs, clarityShift)) }),
+    [modelInputs, clarityShift]
   );
 
-  // Generate smooth wave points from 6.0 to 23.0
-  const waveData = useMemo(() => {
-    const pts = [];
-    for (let h = 6.0; h <= 23.0; h += 0.5) {
-      pts.push(predictAtHour(h));
-    }
-    return pts;
-  }, [predictAtHour]);
+  // The wave from 6:00 to 23:00, one prediction every half hour
+  const waveData = useMemo(() => HOURS.map(predictAtHour), [predictAtHour]);
 
   // V2: the same wave for a "typical day", drawn dashed in Tune for comparison
-  const baselineWave = useMemo(() => {
-    const inputs = { ...BASELINE_INPUTS, chronoShift };
-    const pts = [];
-    for (let h = 6.0; h <= 23.0; h += 0.5) {
-      pts.push({ hour: h, clarity: clarityBreakdown(h, inputs).clarity });
-    }
-    return pts;
-  }, [chronoShift]);
+  const baselineWave = useMemo(
+    () =>
+      HOURS.map((h) => ({
+        hour: h,
+        clarity: Math.round(predictClarity(h, { ...TYPICAL_DAY, chronotype }, clarityShift))
+      })),
+    [chronotype, clarityShift]
+  );
 
   const currentPrediction = useMemo(
     () => predictAtHour(currentHour),
@@ -761,19 +802,27 @@ export default function App() {
 
   // V2: the parts that add up to the current Clarity % (shown in "ⓘ")
   const currentBreakdown = useMemo(
-    () => clarityBreakdown(currentHour, modelInputs),
-    [currentHour, modelInputs]
+    () => explainClarity(currentHour, modelInputs, clarityShift),
+    [currentHour, modelInputs, clarityShift]
   );
 
-  // Time presets follow the user's chronotype (an owl's "morning peak" is later)
-  const timePresets = useMemo(
-    () =>
-      TIME_PRESETS.map((p) => {
-        const hour = clamp(p.hour + chronoShift, 6, 23);
-        return { ...p, hour, timeLabel: formatFriendlyTime(hour) };
-      }),
-    [chronoShift]
-  );
+  // V3: the time presets are read off the model's typical day for this rhythm type,
+  // so "Morning Peak" really is the predicted peak
+  const timePresets = useMemo(() => {
+    const best = (from, to, sign) =>
+      baselineWave
+        .filter((p) => p.hour >= from && p.hour <= to)
+        .reduce((a, b) => (sign * b.clarity > sign * a.clarity ? b : a)).hour;
+    const morning = best(6, 14, 1);
+    const midday = best(morning, Math.min(morning + 7, 19), -1);
+    const evening = best(midday, 23, 1);
+    const hours = { morning, midday, evening, winddown: Math.min(23, evening + 3) };
+    return TIME_PRESETS.map((p) => ({
+      ...p,
+      hour: hours[p.id],
+      timeLabel: formatFriendlyTime(hours[p.id])
+    }));
+  }, [baselineWave]);
 
   // Psychological Aura State based on current predicted clarity & time
   const brainAura = useMemo(() => {
@@ -833,13 +882,17 @@ export default function App() {
   // Forecast insights for the Tune tab
   const forecastSummary = useMemo(() => {
     let bestPt = waveData[0];
-    let dipPt = waveData[0];
     for (const pt of waveData) {
       if (pt.clarity > bestPt.clarity) bestPt = pt;
-      if (pt.hour >= 12 && pt.hour <= 17 && pt.clarity < dipPt.clarity) {
-        dipPt = pt;
-      }
     }
+    // V3: the lowest point in the 7 hours after the peak. (V2 started the search from
+    // the 6 AM value, so on bad nights it could suggest a break at 6 AM.)
+    const afternoon = waveData.filter(
+      (p) => p.hour > bestPt.hour && p.hour <= Math.min(bestPt.hour + 7, 19)
+    );
+    const dipPt = (afternoon.length ? afternoon : waveData).reduce((a, b) =>
+      b.clarity < a.clarity ? b : a
+    );
     return {
       peakWindow: `${formatFriendlyTime(Math.max(6, bestPt.hour - 1))} – ${formatFriendlyTime(
         Math.min(22, bestPt.hour + 1.5)
@@ -857,45 +910,32 @@ export default function App() {
     const uncompleted = tasks.filter((t) => !t.completed);
 
     const scored = uncompleted.map((task) => {
-      // Distance between current clarity and task's ideal clarity
-      const diff = Math.abs(c - task.idealClarity);
+      // V3: the trained model predicts how a session on this task would feel now
+      const chances = predictSession(c, task.effortType, task.durationMins);
+      const personal = matchShift[task.effortType];
+      const exact = brainMatch(c, task.effortType, task.durationMins, personal);
+      const matchScore = Math.round(exact);
+      const [draining, , flow] = chances;
+      const pct = (p) => `${Math.round(p * 100)}%`;
+      const windowLabel = formatWindow(
+        bestWindow(waveData, task.effortType, task.durationMins, personal)
+      );
 
-      // Psychological state bonus
-      let bonus = 0;
-      if (c >= 78 && task.effortType === 'Deep Flow') bonus = 8;
-      if (c >= 58 && c < 78 && task.effortType === 'Steady Rhythm') bonus = 10;
-      if (c < 58 && task.effortType === 'Light & Cozy') bonus = 14;
-
-      const rawScore = 100 - diff * 1.15 + bonus;
-      const matchScore = Math.round(Math.max(32, Math.min(99, rawScore)));
-      const windowLabel = formatWindow(task.window, chronoShift);
-
-      // Friendly 1-sentence reason why this task fits right now
+      // Friendly 1-sentence reason why this task fits (or does not fit) right now
       let whyText = '';
-      if (task.effortType === 'Deep Flow' && c >= 75) {
-        whyText = `Matches your ${c}% clarity peak while mental friction is lowest.`;
-      } else if (task.effortType === 'Steady Rhythm' && c >= 55) {
-        whyText = `Fits your ${c}% creative rhythm without overloading working memory.`;
-      } else if (task.effortType === 'Light & Cozy' && c < 58) {
-        whyText = `Gentle ${task.durationMins}m win that protects your energy during this ${c}% dip.`;
-      } else if (matchScore >= 75) {
-        whyText = `Well-aligned with your current ${c}% cognitive bandwidth.`;
+      if (draining >= 0.4) {
+        whyText = `${pct(draining)} chance this feels draining now. Better saved for ${windowLabel}.`;
+      } else if (flow >= 0.4) {
+        whyText = `${pct(flow)} chance of effortless flow at your ${c}% clarity.`;
       } else {
-        whyText = `Better saved for ${windowLabel} (needs ~${task.idealClarity}% clarity).`;
+        whyText = `${pct(1 - draining)} chance this ${task.durationMins}m session feels good at your ${c}% clarity.`;
       }
 
-      return {
-        ...task,
-        matchScore,
-        whyText,
-        windowLabel,
-        gap: diff,
-        bonus
-      };
+      return { ...task, exact, matchScore, whyText, windowLabel, chances, personal };
     });
 
-    return scored.sort((a, b) => b.matchScore - a.matchScore);
-  }, [tasks, currentPrediction.clarity, chronoShift]);
+    return scored.sort((a, b) => b.exact - a.exact);
+  }, [tasks, currentPrediction.clarity, waveData, matchShift]);
 
   // V2: suggestions on the Rhythm tab skip tasks the user said "Not now" to
   const rhythmSuggestions = useMemo(
@@ -907,12 +947,9 @@ export default function App() {
   // Active task in Focus Tab
   const activeTask = useMemo(() => {
     return (
-      recommendedTasks.find((t) => t.id === activeTaskId) ||
-      tasks.find((t) => t.id === activeTaskId) ||
-      recommendedTasks[0] ||
-      tasks[0]
+      recommendedTasks.find((t) => t.id === activeTaskId) || recommendedTasks[0] || null
     );
-  }, [recommendedTasks, tasks, activeTaskId]);
+  }, [recommendedTasks, activeTaskId]);
 
   // =========================================================
   // 3. AI AUTO-TAGGER FOR NEW TASKS (QUEUE TAB)
@@ -924,31 +961,14 @@ export default function App() {
       return;
     }
     setNewTaskInput(text);
-    const lower = text.toLowerCase();
-
+    // V3: whole-word starts, so "decode" is not "code" and "model" does not match "remodel",
+    // plus common study words in English and Greek
+    const lower = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const has = (words) =>
+      new RegExp(`(^|[^\\p{L}])(${words.join('|')})`, 'u').test(lower);
     let effortType = 'Steady Rhythm';
-
-    if (
-      lower.includes('proof') ||
-      lower.includes('debug') ||
-      lower.includes('code') ||
-      lower.includes('python') ||
-      lower.includes('algorithm') ||
-      lower.includes('calculus') ||
-      lower.includes('model')
-    ) {
-      effortType = 'Deep Flow';
-    } else if (
-      lower.includes('email') ||
-      lower.includes('reply') ||
-      lower.includes('tidy') ||
-      lower.includes('clean') ||
-      lower.includes('organize') ||
-      lower.includes('schedule') ||
-      lower.includes('receipt')
-    ) {
-      effortType = 'Light & Cozy';
-    }
+    if (has(DEEP_WORDS)) effortType = 'Deep Flow';
+    else if (has(LIGHT_WORDS)) effortType = 'Light & Cozy';
 
     setDraftTaskPreview({
       title: text,
@@ -979,7 +999,7 @@ export default function App() {
 
   // V2: finish or remove tasks, each with Undo
   const completeTask = (task) => {
-    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: true } : t)));
+    setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: true, completedOn: today() } : t)));
     notify(`Done: ${task.title}`, {
       label: 'Undo',
       run: () =>
@@ -1011,12 +1031,42 @@ export default function App() {
     });
   };
 
+  // V3: remember the conditions at the start, they are what the check-in is about
+  const beginSession = (task) => {
+    setActiveTaskId(task.id);
+    setSprint({ ...modelInputs, hour: currentHour });
+    setExtraMins(0);
+    setElapsedSecs(0);
+    setShowReflectionSheet(false);
+    setIsRunning(true);
+  };
+  const endSession = () => {
+    setIsRunning(false);
+    setElapsedSecs(0);
+    setExtraMins(0);
+    setSprint(null);
+    setShowReflectionSheet(false);
+  };
+
+  // V3: a session ends if its task was finished or deleted in Queue
+  const goalSecs = activeTask ? (activeTask.durationMins + extraMins) * 60 : 0;
+  useEffect(() => {
+    if (sprint && activeTask?.id !== activeTaskId) endSession();
+  }, [sprint, activeTask, activeTaskId]);
+
+  // V3: the planned time is up: stop and ask how it felt
+  useEffect(() => {
+    if (!isRunning || !goalSecs || elapsedSecs < goalSecs) return;
+    setIsRunning(false);
+    setElapsedSecs(goalSecs); // the laptop may have been asleep past the end
+    setShowReflectionSheet(true);
+    notify('Time is up. How did it feel? (+5m to keep going)');
+  }, [isRunning, elapsedSecs, goalSecs]);
+
   // Start a Mindful Focus Sprint
   const startFocusSprint = (task) => {
     ambient.unlock(); // inside the click, so the browser allows sound
-    setActiveTaskId(task.id);
-    setElapsedSecs(0);
-    setIsRunning(true);
+    beginSession(task);
     setActiveTab('focus');
     notify(`Entering Mindful Focus: ${task.title}`);
   };
@@ -1043,7 +1093,7 @@ export default function App() {
     }
     setTourStep(null);
     setActiveTab('rhythm');
-    setCurrentHour(clamp(9.5 + chronoShift, 6, 23));
+    setCurrentHour(timePresets[0].hour);
   };
 
   // Ambient sound follows the timer: plays while a session runs
@@ -1053,22 +1103,96 @@ export default function App() {
   }, [ambientSound, soundOn]);
   useEffect(() => () => ambient.set(null, false), []);
 
-  // Complete session & calibrate recommender
-  const handleReflectionChoice = (feelingLabel) => {
-    if (activeTask) {
-      setTasks((prev) =>
-        prev.map((t) => (t.id === activeTask.id ? { ...t, completed: true } : t))
-      );
-    }
-    setIsRunning(false);
-    setShowReflectionSheet(false);
-    setLearnedSessions((n) => n + 1);
-    // V2: the answer now matters. Agreeing check-ins raise Personal Fit,
-    // "A Bit Draining" lowers it (explained in the Personal Fit "ⓘ")
-    const delta = feelingLabel === 'A Bit Draining' ? -2 : 1;
-    const nextFit = clamp(personalFitScore + delta, 50, 99);
-    setPersonalFitScore(nextFit);
-    notify(`Check-in saved (${feelingLabel}) • Personal Fit now ${nextFit}%`);
+  // Complete session & teach the recommender
+  const handleReflectionChoice = (outcome) => {
+    if (!activeTask) return;
+    const effort = activeTask.effortType;
+    const entry = {
+      ...(sprint || { ...modelInputs, hour: currentHour }),
+      at: new Date().toISOString(),
+      effort,
+      durationMins: activeTask.durationMins,
+      outcome
+    };
+    setSessionLog((log) => [...log, entry]);
+    setTasks((prev) =>
+      prev.map((t) =>
+        t.id === activeTask.id ? { ...t, completed: true, completedOn: today() } : t
+      )
+    );
+    endSession();
+    const change =
+      personalMatch([...sessionLog, entry], effort, clarityShift) - matchShift[effort];
+    notify(
+      `Check-in saved. ${effort} tasks now rank ${Math.abs(change).toFixed(1)} points ${change >= 0 ? 'higher' : 'lower'} for you`
+    );
+  };
+
+  // V3: "how clear do you feel?" The answer moves the user's own wave
+  const saveClarityCheckin = () => {
+    const entry = {
+      ...modelInputs,
+      hour: currentHour,
+      rating: feltClarity,
+      at: new Date().toISOString()
+    };
+    const before = currentPrediction.clarity;
+    const after = Math.round(
+      predictClarity(currentHour, modelInputs, personalClarity([...clarityLog, entry]))
+    );
+    setClarityLog((log) => [...log, entry]);
+    setFeltClarity(null);
+    notify(
+      after === before
+        ? 'Saved. That is what ChronoLoad expected'
+        : `Saved. Your whole wave moved: ${before}% → ${after}% at this hour`,
+      { label: 'Undo', run: () => setClarityLog((log) => log.filter((c) => c !== entry)) }
+    );
+  };
+
+  // V3: the lift comes from the model with today's inputs (V2 showed fixed numbers)
+  const boostMessage = (b) => {
+    const gains = HOURS.map((h) => ({
+      h,
+      gain:
+        predictClarity(h, { ...modelInputs, [b.id]: true }, clarityShift) -
+        predictClarity(h, modelInputs, clarityShift)
+    }));
+    const top = gains.reduce((a, c) => (c.gain > a.gain ? c : a));
+    return `Added ${b.name}: up to +${Math.round(top.gain)}% clarity, around ${formatFriendlyTime(top.h)}`;
+  };
+
+  // V3: jump to the real time (inside the app's 6:00 to 23:00)
+  const goToNow = () => {
+    const d = new Date();
+    const h = d.getHours() + d.getMinutes() / 60;
+    setCurrentHour(clamp(Math.round(h * 2) / 2, 6, 23));
+    if (h < 5.75 || h > 23.25) notify('ChronoLoad covers 6 AM to 11 PM, so this is the closest time');
+  };
+
+  const downloadCsv = (kind) => {
+    const url = URL.createObjectURL(
+      new Blob([checkinsToCsv(kind, clarityLog, sessionLog)], { type: 'text/csv' })
+    );
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = kind === 'clarity' ? 'clarity_checkins.csv' : 'focus_sessions.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const clearCheckins = () => {
+    const old = [clarityLog, sessionLog];
+    setClarityLog([]);
+    setSessionLog([]);
+    setSheet(null);
+    notify('Check-ins deleted. Back to the average model', {
+      label: 'Undo',
+      run: () => {
+        setClarityLog(old[0]);
+        setSessionLog(old[1]);
+      }
+    });
   };
 
   const formatTimerMMSS = (secs) => {
@@ -1082,30 +1206,17 @@ export default function App() {
   // ---------------------------------------------------------
   const fmtSigned = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
 
-  // Clarity: each part rounded; the rhythm row absorbs the rounding so the rows add up
+  // Clarity: each part rounded; the first row absorbs the rounding so the rows add up
   const clarityRows = (() => {
     const b = currentBreakdown;
-    const sleep = Math.round(b.sleep);
-    const quality = b.quality;
-    const load = Math.round(b.load);
-    const boosts = Math.round(b.boosts);
-    const total = Math.round(b.raw);
-    const rhythm = total - sleep - quality - load - boosts;
-    return { rhythm, sleep, quality, load, boosts, total, capped: total !== b.clarity };
+    const r = { ...b };
+    for (const k of Object.keys(r)) r[k] = Math.round(r[k]);
+    const typical = r.total - r.sleep - r.quality - r.load - r.boosts - r.personal;
+    return { ...r, typical, capped: r.total !== currentPrediction.clarity };
   })();
 
   // Brain Match: a worked example with the task the app suggests right now
   const matchExample = rhythmSuggestions[0] || recommendedTasks[0] || null;
-  const matchRows = matchExample
-    ? (() => {
-        const preClamp = Math.round(100 - matchExample.gap * 1.15 + matchExample.bonus);
-        return {
-          penalty: 100 + matchExample.bonus - preClamp,
-          preClamp,
-          capped: preClamp !== matchExample.matchScore
-        };
-      })()
-    : null;
 
   // Escape closes an explanation sheet
   useEffect(() => {
@@ -1175,12 +1286,12 @@ export default function App() {
           </div>
 
           <a
-            href="https://github.com/cslayer0/hw1/blob/main/REPORT.md"
+            href="https://github.com/cslayer0/hw1#readme"
             target="_blank"
             rel="noreferrer"
             className="mt-3.5 inline-flex items-center gap-1 text-[11px] font-bold text-[#6956C6] hover:underline"
           >
-            <span>Version 2 · what changed after user interviews</span>
+            <span>Version 3 · now running on trained models</span>
             <ChevronRight className="w-3.5 h-3.5" />
           </a>
         </div>
@@ -1351,6 +1462,60 @@ export default function App() {
                 >
                   {brainAura.summary}
                 </p>
+
+                {/* V3: the check-in that teaches the clarity model about this user */}
+                {feltClarity === null ? (
+                  <button
+                    onClick={() => setFeltClarity(Math.round(currentPrediction.clarity / 5) * 5)}
+                    className="mt-2.5 w-full py-2 rounded-2xl text-xs font-bold border transition hover:opacity-80"
+                    style={{ backgroundColor: '#FFFFFF', borderColor: brainAura.border, color: '#5C554E' }}
+                  >
+                    Does {currentPrediction.clarity}% feel right? Tell ChronoLoad
+                  </button>
+                ) : (
+                  <div
+                    className="mt-2.5 rounded-2xl p-3 border animate-fade-in"
+                    style={{ backgroundColor: '#FAF6F0', borderColor: '#E6DEC8' }}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <label htmlFor="felt" className="font-bold text-[#2D2A26]">
+                        How clear do you feel at {formatFriendlyTime(currentHour)}?
+                      </label>
+                      <span className="font-extrabold text-[#2D2A26] tabular-nums">{feltClarity}%</span>
+                    </div>
+                    <input
+                      id="felt"
+                      type="range"
+                      min="0"
+                      max="100"
+                      step="5"
+                      value={feltClarity}
+                      onChange={(e) => setFeltClarity(Number(e.target.value))}
+                      className="cl-range w-full mt-2"
+                      style={rangeStyle(brainAura.accent, feltClarity)}
+                    />
+                    <div className="flex justify-between text-[10px] text-[#8C847A]">
+                      <span>Foggy</span>
+                      <span>Razor sharp</span>
+                    </div>
+                    <div className="flex gap-2 mt-2">
+                      <button
+                        onClick={() => setFeltClarity(null)}
+                        className="px-4 py-1.5 rounded-xl text-xs font-bold border bg-white"
+                        style={{ borderColor: '#E2D9C8', color: '#5C554E' }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        onClick={saveClarityCheckin}
+                        className="flex-1 py-1.5 rounded-xl text-xs font-bold text-white"
+                        style={{ backgroundColor: '#8474D4' }}
+                      >
+                        Save check-in
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* 2. INTERACTIVE PREDICTIVE ENERGY WAVE CARD */}
@@ -1371,15 +1536,25 @@ export default function App() {
                       Drag slider to preview your brain state across the day
                     </p>
                   </div>
-                  <span
-                    className="text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap shrink-0"
-                    style={{
-                      backgroundColor: '#F5EFE6',
-                      color: '#2D2A26'
-                    }}
-                  >
-                    {formatFriendlyTime(currentHour)}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className="text-xs font-bold px-2.5 py-1 rounded-full whitespace-nowrap"
+                      style={{
+                        backgroundColor: '#F5EFE6',
+                        color: '#2D2A26'
+                      }}
+                    >
+                      {formatFriendlyTime(currentHour)}
+                    </span>
+                    <button
+                      onClick={goToNow}
+                      title="Jump to the time it is right now"
+                      className="text-[10px] font-bold px-2 py-1 rounded-full border transition hover:opacity-80 flex items-center gap-1"
+                      style={{ borderColor: '#DCD4F7', color: '#6956C6', backgroundColor: '#FFFFFF' }}
+                    >
+                      <Clock className="w-3 h-3" /> Now
+                    </button>
+                  </div>
                 </div>
 
                 {/* Smooth Pastel Wave SVG */}
@@ -1407,10 +1582,12 @@ export default function App() {
                     min="6.0"
                     max="23.0"
                     step="0.5"
+                    aria-label="Time of day"
+                    aria-valuetext={formatFriendlyTime(currentHour)}
                     value={currentHour}
                     onChange={(e) => setCurrentHour(parseFloat(e.target.value))}
-                    className="w-full h-2 rounded-lg cursor-pointer"
-                    style={{ accentColor: brainAura.accent }}
+                    className="cl-range w-full"
+                    style={rangeStyle(brainAura.accent, ((currentHour - 6) / 17) * 100)}
                   />
                 </div>
 
@@ -1447,60 +1624,31 @@ export default function App() {
                     <span className="text-[10px] text-[#9A9288]">tap to add to today</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      onClick={() => {
-                        setBoostMatcha((v) => !v);
-                        notify(
-                          !boostMatcha
-                            ? 'Added Matcha lift (+11% midday clarity)'
-                            : 'Removed Matcha boost'
-                        );
-                      }}
-                      className="text-[10px] font-semibold px-2.5 py-1 rounded-full border transition shrink-0"
-                      style={{
-                        backgroundColor: boostMatcha ? '#EBF5F0' : '#FAF6F0',
-                        borderColor: boostMatcha ? '#689F84' : '#E6DEC8',
-                        color: boostMatcha ? '#3E6E57' : '#6E675F'
-                      }}
-                    >
-                      🍵 Matcha
-                    </button>
-                    <button
-                      onClick={() => {
-                        setBoostWalk((v) => !v);
-                        notify(
-                          !boostWalk
-                            ? 'Added 15m Sunlight Walk (+9% afternoon lift)'
-                            : 'Removed Sunlight Walk'
-                        );
-                      }}
-                      className="text-[10px] font-semibold px-2.5 py-1 rounded-full border transition shrink-0"
-                      style={{
-                        backgroundColor: boostWalk ? '#FDF6E4' : '#FAF6F0',
-                        borderColor: boostWalk ? '#E5B24C' : '#E6DEC8',
-                        color: boostWalk ? '#946A16' : '#6E675F'
-                      }}
-                    >
-                      ☀️ 15m Walk
-                    </button>
-                    <button
-                      onClick={() => {
-                        setBoostNap((v) => !v);
-                        notify(
-                          !boostNap
-                            ? 'Added 20m Power Nap (+11% evening glow)'
-                            : 'Removed Power Nap'
-                        );
-                      }}
-                      className="text-[10px] font-semibold px-2.5 py-1 rounded-full border transition shrink-0"
-                      style={{
-                        backgroundColor: boostNap ? '#F1EEFC' : '#FAF6F0',
-                        borderColor: boostNap ? '#8474D4' : '#E6DEC8',
-                        color: boostNap ? '#5E4BB5' : '#6E675F'
-                      }}
-                    >
-                      ☁️ Power Nap
-                    </button>
+                    {[
+                      { id: 'matcha', label: '🍵 Matcha', name: 'Matcha', bg: '#EBF5F0', line: '#689F84', text: '#3E6E57' },
+                      { id: 'walk', label: '☀️ 15m Walk', name: '15m Walk', bg: '#FDF6E4', line: '#E5B24C', text: '#946A16' },
+                      { id: 'nap', label: '☁️ Power Nap', name: 'Power Nap', bg: '#F1EEFC', line: '#8474D4', text: '#5E4BB5' }
+                    ].map((b) => {
+                      const on = day[b.id];
+                      return (
+                        <button
+                          key={b.id}
+                          aria-pressed={on}
+                          onClick={() => {
+                            updateDay({ [b.id]: !on });
+                            notify(on ? `Removed ${b.name}` : boostMessage(b));
+                          }}
+                          className="text-[10px] font-semibold px-2.5 py-1 rounded-full border transition shrink-0"
+                          style={{
+                            backgroundColor: on ? b.bg : '#FAF6F0',
+                            borderColor: on ? b.line : '#E6DEC8',
+                            color: on ? b.text : '#6E675F'
+                          }}
+                        >
+                          {b.label}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -1591,7 +1739,7 @@ export default function App() {
 
                       <div className="mt-3 pt-2.5 border-t border-[#F2ECE1]">
                         <div className="text-[11px] text-[#8C847A] mb-2">
-                          Ideal window: {topTask.windowLabel}
+                          Best 2 hours today: {topTask.windowLabel}
                         </div>
                         <div className="flex items-center gap-2">
                           <button
@@ -1731,6 +1879,9 @@ export default function App() {
                     type="text"
                     value={newTaskInput}
                     onChange={(e) => setNewTaskInput(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && handlePreviewNewTask()}
+                    aria-label="New task"
+                    maxLength={120}
                     placeholder="e.g., Read chapter 4, Reply to emails..."
                     className="flex-1 rounded-2xl px-3.5 py-2.5 text-xs border focus:outline-none"
                     style={{
@@ -1802,8 +1953,16 @@ export default function App() {
                       </div>
                       <div className="text-[11px] text-[#5C554E] mt-1">
                         Best window today:{' '}
-                        <strong>{formatWindow(draftTaskPreview.window, chronoShift)}</strong> (needs ~
-                        {draftTaskPreview.idealClarity}% clarity)
+                        <strong>
+                          {formatWindow(
+                            bestWindow(
+                              waveData,
+                              draftTaskPreview.effortType,
+                              draftTaskPreview.durationMins,
+                              matchShift[draftTaskPreview.effortType]
+                            )
+                          )}
+                        </strong>
                       </div>
 
                       {/* V2: overrule the Auto-Tagger's guess */}
@@ -1918,7 +2077,7 @@ export default function App() {
 
                         <h4 className="text-xs font-bold text-[#2D2A26]">{task.title}</h4>
                         <p className="text-[11px] text-[#7A736B] mt-0.5">
-                          {task.durationMins}m • Best slot: {task.windowLabel}
+                          {task.durationMins}m • Best 2 hours: {task.windowLabel}
                         </p>
 
                         {/* V2: finish or remove a task (both can be undone) */}
@@ -2019,12 +2178,7 @@ export default function App() {
                   <button
                     onClick={() =>
                       tune(() => {
-                        setSleepHours(7.5);
-                        setSleepQuality('Restorative');
-                        setDayLoad('Moderate');
-                        setBoostMatcha(false);
-                        setBoostWalk(false);
-                        setBoostNap(false);
+                        updateDay({ ...TYPICAL_DAY });
                       })
                     }
                     className="text-[11px] font-semibold text-[#7A736B] hover:text-[#2D2A26] flex items-center gap-1"
@@ -2094,7 +2248,7 @@ export default function App() {
                       }}
                     >
                       <div className="text-[10px] font-bold text-[#6956C6] uppercase">
-                        🔮 Peak Deep Flow
+                        🔮 Sharpest hours
                       </div>
                       <div className="text-xs font-extrabold text-[#2D2A26] mt-0.5">
                         {forecastSummary.peakWindow}
@@ -2205,7 +2359,7 @@ export default function App() {
 
                   {sleepHours < 5 && (
                     <p className="text-[11px] text-[#B8563B] mb-1">
-                      Short night: ChronoLoad lowers your whole wave and suggests lighter tasks today.
+                      Short night: the model expects lower clarity, especially in the afternoon.
                     </p>
                   )}
 
@@ -2215,7 +2369,7 @@ export default function App() {
                       return (
                         <button
                           key={q}
-                          onClick={() => tune(() => setSleepQuality(q))}
+                          onClick={() => tune(() => updateDay({ sleepQuality: q }))}
                           aria-pressed={active}
                           className="py-1.5 rounded-xl text-xs font-bold border transition"
                           style={{
@@ -2252,7 +2406,7 @@ export default function App() {
                       return (
                         <button
                           key={item.id}
-                          onClick={() => tune(() => setDayLoad(item.id))}
+                          onClick={() => tune(() => updateDay({ dayLoad: item.id }))}
                           aria-pressed={active}
                           className="p-2.5 rounded-2xl border text-center transition"
                           style={{
@@ -2275,6 +2429,20 @@ export default function App() {
           {/* =================================================================
               TAB 4: FOCUS (MINDFUL SPRINT & 1-TAP AI CALIBRATION)
           ================================================================== */}
+          {activeTab === 'focus' && !activeTask && (
+            <div
+              className="rounded-3xl p-6 border text-center text-xs text-[#5C554E]"
+              style={{ backgroundColor: '#FFFFFF', borderColor: '#EDE6DB' }}
+            >
+              🎉 No tasks left to focus on.{' '}
+              <button
+                onClick={() => setActiveTab('queue')}
+                className="font-bold text-[#6956C6] hover:underline"
+              >
+                Add a task in Queue
+              </button>
+            </div>
+          )}
           {activeTab === 'focus' && activeTask && (
             <>
               <div
@@ -2317,10 +2485,10 @@ export default function App() {
                     </div>
                     <div className="text-[11px] font-medium text-[#7A736B]">
                       {isRunning
-                        ? 'Breathing in steady flow...'
+                        ? `of ${formatTimerMMSS(goalSecs)}`
                         : elapsedSecs === 0
                           ? 'Ready when you are'
-                          : 'Session paused'}
+                          : `Paused, of ${formatTimerMMSS(goalSecs)}`}
                     </div>
                   </div>
 
@@ -2330,7 +2498,8 @@ export default function App() {
                     <button
                       onClick={() => {
                         ambient.unlock();
-                        setIsRunning((r) => !r);
+                        if (sprint) setIsRunning((r) => !r);
+                        else beginSession(activeTask);
                       }}
                       className="px-5 py-2.5 rounded-2xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition"
                       style={{
@@ -2351,7 +2520,12 @@ export default function App() {
                     </button>
 
                     <button
-                      onClick={() => setElapsedSecs((s) => s + 300)}
+                      onClick={() => {
+                        setExtraMins((m) => m + 5);
+                        setShowReflectionSheet(false);
+                        notify(`Session is now ${activeTask.durationMins + extraMins + 5} minutes`);
+                      }}
+                      title="Make this session 5 minutes longer"
                       className="px-3.5 py-2.5 rounded-2xl text-xs font-bold border transition"
                       style={{
                         backgroundColor: '#FAF6F0',
@@ -2426,12 +2600,16 @@ export default function App() {
 
                 {/* Complete Session & Calibrate AI Button */}
                 <button
-                  onClick={() => setShowReflectionSheet(true)}
-                  className="w-full py-3 rounded-2xl text-xs font-extrabold text-white flex items-center justify-center gap-1.5 shadow-sm transition hover:opacity-95"
+                  onClick={() => {
+                    setIsRunning(false);
+                    setShowReflectionSheet(true);
+                  }}
+                  disabled={!sprint}
+                  className="w-full py-3 rounded-2xl text-xs font-extrabold text-white flex items-center justify-center gap-1.5 shadow-sm transition hover:opacity-95 disabled:opacity-50"
                   style={{ backgroundColor: '#689F84' }}
                 >
                   <Check className="w-4 h-4 stroke-[2.5]" />
-                  <span>Complete Session & Reflect</span>
+                  <span>{sprint ? 'Complete Session & Reflect' : 'Start the timer first'}</span>
                 </button>
               </div>
 
@@ -2456,7 +2634,7 @@ export default function App() {
                     </button>
                   </div>
                   <p className="text-xs text-[#3D3833] mb-3">
-                    How did this task feel on your brain? Your answer teaches ChronoLoad your personal rhythm.
+                    How did this task feel on your brain? Your answer changes how ChronoLoad ranks this kind of task for you.
                   </p>
                   <div className="grid grid-cols-3 gap-2">
                     {[
@@ -2489,11 +2667,20 @@ export default function App() {
                 }}
               >
                 <span className="text-[#6E675F]">
-                  🧠 Learned from <strong>{learnedSessions} mindful reflections</strong>
+                  {checkinCount ? (
+                    <>
+                      🧠 Learned from{' '}
+                      <strong>
+                        {checkinCount} check-in{checkinCount === 1 ? '' : 's'}
+                      </strong>
+                    </>
+                  ) : (
+                    '🧠 No check-ins yet'
+                  )}
                 </span>
                 <span className="flex items-center gap-0.5 whitespace-nowrap shrink-0">
                   <span className="font-extrabold text-[#689F84]">
-                    {personalFitScore}% Personal Fit
+                    {fitScore === null ? 'Personal Fit: –' : `${fitScore}% Personal Fit`}
                   </span>
                   <InfoDot label="What is Personal Fit?" onClick={() => setSheet('fit')} />
                 </span>
@@ -2599,9 +2786,34 @@ export default function App() {
                   >
                     <div className="font-bold text-[#2D2A26] mb-1">What data does it use?</div>
                     Only what you enter here: the time you pick, your sleep, schedule, boosts,
-                    rhythm type and tasks. No sensors, no calendar, no account, and nothing is
-                    sent anywhere. The “{learnedSessions} reflections” history is example data
-                    in this prototype.
+                    rhythm type, tasks and check-ins. No sensors, no calendar, no account. It
+                    stays in this browser and nothing is sent anywhere.
+                    <div className="font-bold text-[#2D2A26] mt-2 mb-1">Where do predictions come from?</div>
+                    Two small neural networks that run on your device. They were trained on{' '}
+                    <strong>synthetic (simulated) data</strong>: {TRAINED_ON.people} made-up people
+                    with {TRAINED_ON.checkins.toLocaleString('en-US')} clarity ratings and{' '}
+                    {TRAINED_ON.sessions.toLocaleString('en-US')} focus sessions. They have not been
+                    tested on real people.
+                    <div className="font-bold text-[#2D2A26] mt-2 mb-1">Your check-ins ({checkinCount})</div>
+                    {checkinCount ? (
+                      <div className="flex flex-wrap gap-x-3 gap-y-1 font-bold text-[#5E4BB5]">
+                        {clarityLog.length > 0 && (
+                          <button onClick={() => downloadCsv('clarity')} className="hover:underline">
+                            Download clarity CSV
+                          </button>
+                        )}
+                        {sessionLog.length > 0 && (
+                          <button onClick={() => downloadCsv('sessions')} className="hover:underline">
+                            Download sessions CSV
+                          </button>
+                        )}
+                        <button onClick={clearCheckins} className="text-[#C8684D] hover:underline">
+                          Delete them
+                        </button>
+                      </div>
+                    ) : (
+                      'None yet. On Rhythm, tap “Tell ChronoLoad” under the summary, or finish a focus session.'
+                    )}
                   </div>
 
                   <div className="mt-3 space-y-1.5">
@@ -2648,19 +2860,24 @@ export default function App() {
                 <>
                   <p className="text-xs text-[#5C554E] leading-relaxed mb-3">
                     Clarity is a prediction of how sharp your mind is at{' '}
-                    <strong>{formatFriendlyTime(currentHour)}</strong>. It adds up these parts:
+                    <strong>{formatFriendlyTime(currentHour)}</strong>, made by a trained neural
+                    network. Compared with a typical day, your inputs change it like this:
                   </p>
                   <table className="w-full text-xs">
                     <tbody className="divide-y divide-[#EDE6DB]">
                       {[
                         {
-                          k: `Daily rhythm at this hour (${chronoInfo.label.toLowerCase()})`,
-                          v: `${clarityRows.rhythm}`
+                          k: `Typical day at this hour (${chronoInfo.label.toLowerCase()})`,
+                          v: `${clarityRows.typical}`
                         },
                         { k: `Sleep: ${sleepHours.toFixed(1)}h vs 7.5h`, v: fmtSigned(clarityRows.sleep) },
                         { k: `Sleep quality: ${sleepQuality}`, v: fmtSigned(clarityRows.quality) },
                         { k: `Schedule: ${dayLoad}`, v: fmtSigned(clarityRows.load) },
-                        { k: 'Boosts (matcha, walk, nap)', v: fmtSigned(clarityRows.boosts) }
+                        { k: 'Boosts (matcha, walk, nap)', v: fmtSigned(clarityRows.boosts) },
+                        {
+                          k: `You vs the average person (${clarityLog.length} check-in${clarityLog.length === 1 ? '' : 's'})`,
+                          v: fmtSigned(clarityRows.personal)
+                        }
                       ].map((r) => (
                         <tr key={r.k}>
                           <td className="py-1.5 pr-2 text-[#5C554E]">{r.k}</td>
@@ -2679,11 +2896,12 @@ export default function App() {
                   </table>
                   <p className="text-[10px] text-[#8C847A] mt-2 leading-relaxed">
                     {clarityRows.capped
-                      ? `The parts add up to ${clarityRows.total}, so it is capped: Clarity always stays between 16% and 98%. `
-                      : 'Parts are rounded. Clarity always stays between 16% and 98%. '}
-                    The daily rhythm is a typical human curve (morning peak, after-lunch dip,
-                    evening second wind), moved earlier or later by your rhythm type. It is an
-                    estimate, not a measurement.
+                      ? `The parts add up to ${clarityRows.total}, so it is capped: Clarity always stays between 0% and 100%. `
+                      : 'Parts are rounded. '}
+                    Typical day: 7.5h restorative sleep, moderate schedule, no boosts. Each part is
+                    the average change that input makes in the model (its Shapley value). On
+                    simulated people the model had never seen, it was off by about{' '}
+                    {TEST_MAE} points on average. It is an estimate, not a measurement.
                   </p>
                 </>
               )}
@@ -2691,10 +2909,11 @@ export default function App() {
               {sheet === 'match' && (
                 <>
                   <p className="text-xs text-[#5C554E] leading-relaxed mb-3">
-                    Brain Match compares how clear your mind is <em>now</em> with how much clarity
-                    a task needs. The closer they are, the higher the match.
+                    A second trained model predicts how a focus session on a task would feel at your
+                    clarity <em>now</em>. Brain Match is the average of the three outcomes, weighted
+                    by their value.
                   </p>
-                  {matchExample && matchRows ? (
+                  {matchExample ? (
                     <>
                       <div className="text-[11px] font-bold text-[#2D2A26] mb-1">
                         Example: “{matchExample.title}”
@@ -2703,15 +2922,16 @@ export default function App() {
                         <tbody className="divide-y divide-[#EDE6DB]">
                           {[
                             { k: 'Your clarity now', v: `${currentPrediction.clarity}%` },
-                            { k: 'This task needs about', v: `${matchExample.idealClarity}%` },
-                            { k: 'Start from', v: '100' },
+                            { k: 'Task', v: `${matchExample.effortType}, ${matchExample.durationMins}m` },
+                            ...matchExample.chances
+                              .map((p, i) => ({
+                                k: `Chance of “${OUTCOMES[i]}” (worth ${outcomeValue(OUTCOMES[i])})`,
+                                v: `${Math.round(p * 100)}%`
+                              }))
+                              .reverse(),
                             {
-                              k: `Gap of ${matchExample.gap} point${matchExample.gap === 1 ? '' : 's'} × 1.15`,
-                              v: fmtSigned(-matchRows.penalty)
-                            },
-                            {
-                              k: 'Bonus: effort type suits this clarity level',
-                              v: fmtSigned(matchExample.bonus)
+                              k: `You vs the average person (${sessionLog.filter((x) => x.effort === matchExample.effortType).length} sessions like this)`,
+                              v: fmtSigned(Math.round(matchExample.personal))
                             }
                           ].map((r) => (
                             <tr key={r.k}>
@@ -2732,11 +2952,9 @@ export default function App() {
                         </tbody>
                       </table>
                       <p className="text-[10px] text-[#8C847A] mt-2 leading-relaxed">
-                        {matchRows.capped
-                          ? `That adds up to ${matchRows.preClamp}, so it is capped: matches stay between 32% and 99%. `
-                          : 'Matches stay between 32% and 99%. '}
-                        Bonus: +8 for Deep Flow when clarity is 78%+, +10 for Steady Rhythm at
-                        58–77%, +14 for Light &amp; Cozy below 58%.
+                        Even a perfect moment rarely passes 75%, because the model is never sure
+                        a session will turn into effortless flow. What matters is which task scores
+                        highest right now. The value of each outcome (100, 60, 0) is our choice.
                       </p>
                     </>
                   ) : (
@@ -2748,23 +2966,28 @@ export default function App() {
               {sheet === 'fit' && (
                 <div className="space-y-2 text-xs text-[#5C554E] leading-relaxed">
                   <p>
-                    Personal Fit shows how often your check-ins after a focus session agreed with
-                    ChronoLoad’s prediction.
+                    Personal Fit shows how close ChronoLoad’s Clarity predictions were to what you
+                    said you felt. 100% means it guessed every rating exactly.
                   </p>
-                  <ul className="space-y-1">
-                    <li>
-                      🌊 <strong>Effortless Flow</strong> or 🌱 <strong>Just Right</strong>: the
-                      prediction was right, <strong>+1</strong>.
-                    </li>
-                    <li>
-                      ☁️ <strong>A Bit Draining</strong>: the prediction was too optimistic,{' '}
-                      <strong>−2</strong>.
-                    </li>
-                  </ul>
-                  <p className="text-[10px] text-[#8C847A]">
-                    In this prototype the starting history ({learnedSessions} reflections,{' '}
-                    {personalFitScore}%) is example data. A full version would use your check-ins
-                    to reshape your own energy wave.
+                  <p>
+                    {fitScore === null ? (
+                      <>
+                        You have no clarity check-ins yet. On <strong>Rhythm</strong>, tap{' '}
+                        <strong>Tell ChronoLoad</strong> to add one.
+                      </>
+                    ) : (
+                      <>
+                        Over {clarityLog.length} clarity check-in{clarityLog.length === 1 ? '' : 's'},
+                        predictions missed by {100 - fitScore} points on average, so your fit is{' '}
+                        <strong>{fitScore}%</strong>. Each rating is compared with the prediction
+                        made <em>before</em> the app learned from it.
+                      </>
+                    )}
+                  </p>
+                  <p>
+                    <strong>How it learns:</strong> clarity check-ins move your whole wave up or
+                    down. Focus check-ins raise or lower one kind of task in your ranking. The first
+                    few count only partly, so one odd day does not change everything.
                   </p>
                 </div>
               )}
@@ -2941,8 +3164,8 @@ export default function App() {
                       fits that clarity.
                     </li>
                     <li>
-                      <strong className="text-[#2D2A26]">Personal Fit %</strong>: how often your
-                      check-ins agreed with the predictions.
+                      <strong className="text-[#2D2A26]">Personal Fit %</strong>: how close the
+                      predictions were to what you said you felt.
                     </li>
                   </ul>
                   <div

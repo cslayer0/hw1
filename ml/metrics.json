@@ -1,0 +1,71 @@
+{
+  "data": {
+    "checkins": 35000,
+    "sessions": 14000,
+    "train_people": 400,
+    "test_people": 100
+  },
+  "clarity_cv": {
+    "Always the average": {
+      "cv_mae": 17.9661,
+      "cv_r2": -0.0005
+    },
+    "Linear regression": {
+      "cv_mae": 13.4785,
+      "cv_r2": 0.4354
+    },
+    "Gradient boosting": {
+      "cv_mae": 9.1799,
+      "cv_r2": 0.7287
+    },
+    "Neural network": {
+      "cv_mae": 9.1782,
+      "cv_r2": 0.7303
+    },
+    "V2 formula (old app)": {
+      "cv_mae": 12.1562,
+      "cv_r2": 0.5136
+    }
+  },
+  "clarity_test": {
+    "mae": 9.4588,
+    "r2": 0.7104,
+    "v2_formula_mae": 12.0708
+  },
+  "clarity_mae_after_n_checkins": {
+    "0": 9.4841,
+    "1": 8.6883,
+    "3": 8.1961,
+    "5": 8.0569,
+    "10": 7.8857,
+    "20": 7.7763
+  },
+  "session_cv": {
+    "Always the most common": {
+      "cv_log_loss": 1.0775,
+      "cv_accuracy": 0.3937
+    },
+    "Logistic regression": {
+      "cv_log_loss": 0.8871,
+      "cv_accuracy": 0.5965
+    },
+    "Gradient boosting": {
+      "cv_log_loss": 0.839,
+      "cv_accuracy": 0.5927
+    },
+    "Neural network": {
+      "cv_log_loss": 0.8447,
+      "cv_accuracy": 0.596
+    }
+  },
+  "session_test": {
+    "log_loss": 0.843,
+    "accuracy": 0.6004,
+    "majority_accuracy": 0.3921,
+    "draining_in_top_fifth": 0.1,
+    "draining_overall": 0.3921,
+    "draining_in_bottom_fifth": 0.9018
+  },
+  "k_clarity": 2.1272,
+  "k_session": 8.531
+}

@@ -21,3 +21,36 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-fade-in, .animate-flash { animation: none; }
 }
+
+/* V3 slider. The browser's own one turned its track black with the peach and yellow accents. */
+.cl-range {
+  appearance: none;
+  height: 20px;
+  background: transparent;
+  cursor: pointer;
+}
+.cl-range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 8px;
+  background: linear-gradient(to right, var(--accent) var(--fill), #e7dfd2 var(--fill));
+}
+.cl-range::-moz-range-track { height: 8px; border-radius: 8px; background: #e7dfd2; }
+.cl-range::-moz-range-progress { height: 8px; border-radius: 8px; background: var(--accent); }
+.cl-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -6px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 1px 4px rgba(92, 78, 58, 0.35);
+}
+.cl-range::-moz-range-thumb {
+  width: 15px;
+  height: 15px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.cl-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
