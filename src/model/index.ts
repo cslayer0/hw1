@@ -1,4 +1,5 @@
-// Runs the two trained models inside the browser (no server needed).
+// Runs the two trained models inside the browser (no server needed):
+// a neural network for clarity and a decision tree for the recommender.
 // The weights come from `python ml/train.py`; nothing in here is hand-tuned.
 import raw from './chronoload-model.json';
 
@@ -21,9 +22,19 @@ interface Net {
   weights: number[][][]; // per layer: [input][output]
   biases: number[][];
 }
+// Node i asks "is input feature[i] <= threshold[i]?" and goes to yes[i] or no[i].
+// feature -1 marks a leaf: `sessions` training sessions ended there, with these `chances`.
+interface Tree {
+  feature: number[];
+  threshold: number[];
+  yes: number[];
+  no: number[];
+  sessions: number[];
+  chances: number[][];
+}
 const model = raw as unknown as {
   clarity: Net;
-  session: Net;
+  session: Tree;
   outcomes: Outcome[];
   outcomeValues: number[];
   kClarity: number;
@@ -127,18 +138,39 @@ export function explainClarity(hour: number, d: DayInputs, personal = 0) {
 // ---------------------------------------------------------------------------
 // Model 2: how would a focus session on this task feel right now?
 // ---------------------------------------------------------------------------
-/** Chances of [A Bit Draining, Just Right, Effortless Flow]; they add up to 1. */
-export function predictSession(clarity: number, effort: Effort, durationMins: number): number[] {
-  const z = forward(model.session, [
-    clarity,
-    ...EFFORTS.map((e) => Number(e === effort)),
-    clamp(durationMins, 10, 90) // the range the model was trained on
-  ]);
-  const top = Math.max(...z);
-  const e = z.map((v) => Math.exp(v - top));
-  const sum = e.reduce((a, b) => a + b, 0);
-  return e.map((v) => v / sum);
+// Inputs of the tree, in the order of session_features() in ml/train.py
+const CLARITY = 0;
+const DURATION = 4;
+
+/** Walks down the decision tree and keeps the answers, so the app can show them. */
+export function explainSession(clarity: number, effort: Effort, durationMins: number) {
+  const t = model.session;
+  const x = [clarity, ...EFFORTS.map((e) => Number(e === effort)), durationMins];
+  const low = [-Infinity, -Infinity, -Infinity, -Infinity, -Infinity];
+  const high = [Infinity, Infinity, Infinity, Infinity, Infinity];
+  let node = 0;
+  while (t.feature[node] >= 0) {
+    const f = t.feature[node];
+    const yes = x[f] <= t.threshold[node];
+    if (yes) high[f] = Math.min(high[f], t.threshold[node]);
+    else low[f] = Math.max(low[f], t.threshold[node]);
+    node = yes ? t.yes[node] : t.no[node];
+  }
+  // Which effort types end up in this leaf (the tree may not need to separate them all)
+  const forced = EFFORTS.filter((_, i) => low[i + 1] > 0);
+  const kinds = forced.length ? forced : EFFORTS.filter((_, i) => high[i + 1] === Infinity);
+  return {
+    chances: t.chances[node],
+    sessions: t.sessions[node],
+    kinds,
+    clarity: [Math.max(0, low[CLARITY]), Math.min(100, high[CLARITY])],
+    minutes: [Math.max(0, low[DURATION]), high[DURATION]]
+  };
 }
+
+/** Chances of [A Bit Draining, Just Right, Effortless Flow]; they add up to 1. */
+export const predictSession = (clarity: number, effort: Effort, durationMins: number): number[] =>
+  explainSession(clarity, effort, durationMins).chances;
 
 /** Average value of the predicted outcome: flow 100, just right 60, draining 0. */
 export const expectedScore = (chances: number[]) =>

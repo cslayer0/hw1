@@ -41,6 +41,7 @@ import {
   TYPICAL_DAY,
   brainMatch,
   checkinsToCsv,
+  explainSession,
   explainClarity,
   outcomeValue,
   personalClarity,
@@ -1217,6 +1218,29 @@ export default function App() {
 
   // Brain Match: a worked example with the task the app suggests right now
   const matchExample = rhythmSuggestions[0] || recommendedTasks[0] || null;
+
+  // V3: the branch of the decision tree this task ended up in, in words
+  const matchBranch = (() => {
+    if (!matchExample) return null;
+    const b = explainSession(
+      currentPrediction.clarity,
+      matchExample.effortType,
+      matchExample.durationMins
+    );
+    const [lo, hi] = b.minutes;
+    const length =
+      lo > 0 && hi < Infinity
+        ? `, ${Math.ceil(lo)}–${Math.floor(hi)} min`
+        : lo > 0
+          ? `, ${Math.ceil(lo)} min or longer`
+          : hi < Infinity
+            ? `, up to ${Math.floor(hi)} min`
+            : '';
+    return {
+      sessions: b.sessions,
+      text: `${b.kinds.join(' or ')}, clarity ${Math.round(b.clarity[0])}–${Math.round(b.clarity[1])}%${length}`
+    };
+  })();
 
   // Escape closes an explanation sheet
   useEffect(() => {
@@ -2789,7 +2813,8 @@ export default function App() {
                     rhythm type, tasks and check-ins. No sensors, no calendar, no account. It
                     stays in this browser and nothing is sent anywhere.
                     <div className="font-bold text-[#2D2A26] mt-2 mb-1">Where do predictions come from?</div>
-                    Two small neural networks that run on your device. They were trained on{' '}
+                    A small neural network (Clarity) and a decision tree (Brain Match) that run on your
+                    device. They were trained on{' '}
                     <strong>synthetic (simulated) data</strong>: {TRAINED_ON.people} made-up people
                     with {TRAINED_ON.checkins.toLocaleString('en-US')} clarity ratings and{' '}
                     {TRAINED_ON.sessions.toLocaleString('en-US')} focus sessions. They have not been
@@ -2909,9 +2934,9 @@ export default function App() {
               {sheet === 'match' && (
                 <>
                   <p className="text-xs text-[#5C554E] leading-relaxed mb-3">
-                    A second trained model predicts how a focus session on a task would feel at your
-                    clarity <em>now</em>. Brain Match is the average of the three outcomes, weighted
-                    by their value.
+                    A trained decision tree asks a few yes/no questions about your clarity{' '}
+                    <em>now</em>, the effort type and the length, and finds similar sessions. Brain
+                    Match is the average of how they felt, weighted by the value of each outcome.
                   </p>
                   {matchExample ? (
                     <>
@@ -2952,6 +2977,10 @@ export default function App() {
                         </tbody>
                       </table>
                       <p className="text-[10px] text-[#8C847A] mt-2 leading-relaxed">
+                        <strong>Similar sessions:</strong> {matchBranch.text}. {matchBranch.sessions}{' '}
+                        simulated training sessions ended up in this branch of the tree.
+                      </p>
+                      <p className="text-[10px] text-[#8C847A] mt-1.5 leading-relaxed">
                         Even a perfect moment rarely passes 75%, because the model is never sure
                         a session will turn into effortless flow. What matters is which task scores
                         highest right now. The value of each outcome (100, 60, 0) is our choice.

@@ -26,9 +26,11 @@ from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostin
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import accuracy_score, log_loss, mean_absolute_error, r2_score
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit, cross_val_predict
+from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
 from sklearn.neural_network import MLPClassifier, MLPRegressor
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 HERE = Path(__file__).parent
 APP_MODEL_DIR = HERE.parent / "src" / "model"
@@ -112,6 +114,20 @@ def export_mlp(pipeline):
     }
 
 
+def export_tree(clf):
+    """The tree as plain lists. Node i asks: is feature[i] <= threshold[i]? A leaf has feature -1."""
+    t = clf.tree_
+    leaf = t.children_left < 0
+    return {
+        "feature": np.where(leaf, -1, t.feature).tolist(),
+        "threshold": np.where(leaf, 0, t.threshold).round(4).tolist(),
+        "yes": t.children_left.tolist(),
+        "no": t.children_right.tolist(),
+        "sessions": t.n_node_samples.tolist(),
+        "chances": t.value[:, 0, :].round(5).tolist(),
+    }
+
+
 def table(title, rows):
     print(f"\n{title}")
     print(pd.DataFrame(rows).T.round(3).to_string())
@@ -135,6 +151,9 @@ def main():
     candidates = {
         "Always the average": DummyRegressor(),
         "Linear regression": make_pipeline(StandardScaler(), Ridge()),
+        "k-nearest neighbors": make_pipeline(
+            StandardScaler(), KNeighborsRegressor(n_neighbors=15, weights="distance")),
+        "Decision tree": DecisionTreeRegressor(min_samples_leaf=20, random_state=SEED),
         "Gradient boosting": HistGradientBoostingRegressor(
             max_iter=250, learning_rate=0.06, max_leaf_nodes=20, random_state=SEED),
         "Neural network": make_pipeline(StandardScaler(), MLPRegressor(
@@ -180,6 +199,11 @@ def main():
     candidates2 = {
         "Always the most common": DummyClassifier(strategy="prior"),
         "Logistic regression": make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)),
+        "k-nearest neighbors": make_pipeline(StandardScaler(), KNeighborsClassifier(n_neighbors=200)),
+        # CART: every question is the cut that gives the purest groups (Gini index).
+        # At least 250 sessions per leaf, so each leaf's chances are reliable.
+        "Decision tree": DecisionTreeClassifier(
+            criterion="gini", max_depth=6, min_samples_leaf=250, random_state=SEED),
         "Gradient boosting": HistGradientBoostingClassifier(
             max_iter=80, learning_rate=0.05, max_leaf_nodes=10, random_state=SEED),
         "Neural network": make_pipeline(StandardScaler(), MLPClassifier(
@@ -191,11 +215,11 @@ def main():
         proba = cross_val_predict(model, S, o, groups=strain.user_id, cv=folds, method="predict_proba")
         session_cv[name] = {"cv_log_loss": log_loss(o, proba),
                             "cv_accuracy": accuracy_score(o, proba.argmax(1))}
-        if name == "Neural network":
+        if name == "Decision tree":
             oof2 = proba
     table("Model 2, session outcome: 5-fold CV on training people", session_cv)
 
-    session_model = candidates2["Neural network"].fit(S, o)
+    session_model = candidates2["Decision tree"].fit(S, o)
     proba = session_model.predict_proba(St)
     values = np.array([OUTCOME_VALUE[x] for x in OUTCOMES])
     score, actual = proba @ values, values[ot]
@@ -233,7 +257,7 @@ def main():
         "sessionFeatures": SESSION_FEATURES,
         "outcomes": OUTCOMES,
         "outcomeValues": values.tolist(),
-        "session": export_mlp(session_model),
+        "session": export_tree(session_model),
         "kClarity": round(float(k_clarity), 3),
         "kSession": round(float(k_session), 3),
         "testMae": round(clarity_test["mae"], 1),

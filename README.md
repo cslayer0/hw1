@@ -39,7 +39,7 @@ The inputs are only things the app really knows: hour, rhythm type, sleep hours 
 | Role | **Predictive model** (the energy wave) | **Recommender** (Brain Match, the task ranking) |
 | Task | Regression, 0–100 | Classification, 3 outcomes |
 | Input | hour, rhythm type, sleep, schedule, boosts | *predicted* clarity, effort type, duration |
-| Chosen model | Neural network (32 + 16 units) | Neural network (12 units) |
+| Chosen model | Neural network (32 + 16 units) | **Decision tree** (CART, Gini index, 32 leaves) |
 
 **How they were tested.** 400 people are used for training and 100 are kept apart for the final test, so every score is about people the model has never seen. Models were compared with 5-fold cross-validation on the training people.
 
@@ -48,6 +48,8 @@ The inputs are only things the app really knows: hour, rhythm type, sleep hours 
 | Always the average | 18.0 | 0.00 |
 | Linear regression | 13.5 | 0.44 |
 | Old V2 formula | 12.2 | 0.51 |
+| k-nearest neighbors (k = 15) | 11.8 | 0.55 |
+| Decision tree | 10.2 | 0.66 |
 | Gradient boosting | 9.2 | 0.73 |
 | **Neural network** | **9.2** | **0.73** |
 
@@ -55,23 +57,28 @@ The inputs are only things the app really knows: hour, rhythm type, sleep hours 
 |---|---:|---:|
 | Always the most common outcome | 1.078 | 39% |
 | Logistic regression | 0.887 | 60% |
+| **Decision tree** | 0.847 | 59% |
+| Neural network | 0.845 | 60% |
 | Gradient boosting | 0.839 | 59% |
-| **Neural network** | 0.845 | 60% |
+| k-nearest neighbors (k = 200) | 0.838 | 59% |
 
-The neural network and gradient boosting are practically tied. The network was chosen because its curve is smooth (trees give a wave with steps) and both networks together are an 11 KB file.
+**Why these two.** The comparison includes the methods from the class (decision trees and k-NN).
+
+* **Recommender: a decision tree.** The four best models are practically tied, so the simplest one to explain wins. The app shows which branch a task ended up in and how many similar sessions are there. At least 250 sessions per leaf keep the chances reliable.
+* **Clarity: a neural network.** Here the tree and k-NN are clearly less accurate, and a tree would draw the energy wave as a staircase. Gradient boosting is equally accurate but has the same staircase problem.
 
 **Final test on the 100 unseen people**
 
 * **Clarity:** average error **9.5 points**, R² 0.71. The old formula: 12.1 points.
-* **Session outcome:** 60% accuracy (always guessing the most common outcome: 39%).
-* **Does the ranking help?** Among the 20% of sessions the model scored highest, 10% felt draining. Among the 20% it scored lowest, 90% did.
+* **Session outcome:** 58% accuracy (always guessing the most common outcome: 39%).
+* **Does the ranking help?** Among the 20% of sessions the model scored highest, 11% felt draining. Among the 20% it scored lowest, 89% did.
 * **Does it learn cause and effect?** On new simulated people, matcha gives +6.6 points in the afternoon and the model learned +6.4 (`python ml/check_effects.py`).
 
 > These numbers show that the models learned the *simulation*. They do not show that the app is right about real people. See [Known issues](#known-issues).
 
 ## 3. How the app uses the models
 
-`train.py` saves the network weights to `src/model/chronoload-model.json`. `src/model/index.ts` runs them in the browser, so the app still needs no server. `npm test` checks 40 cases against Python's answers, and GitHub publishes a new version only if they agree.
+`train.py` saves the network weights and the tree's questions to `src/model/chronoload-model.json` (13 KB). `src/model/index.ts` runs them in the browser, so the app still needs no server. `npm test` checks 40 cases against Python's answers, and GitHub publishes a new version only if they agree.
 
 **Replaced by the models:** the energy wave, the Morning / Midday / Evening buttons (now the predicted peak and dip), Brain Match and the ranking, each task's best 2 hours, and the lift shown for each boost.
 
@@ -80,7 +87,7 @@ The neural network and gradient boosting are practically tied. The network was c
 * **Clarity check-in** (Rhythm → *Tell ChronoLoad*). The app never asked how the user really feels, so it could not collect the value the model predicts. The answer now moves the user's own wave.
 * **Session check-ins are saved** with their conditions, and change how that kind of task is ranked for this user.
 * **Real Personal Fit.** It used to start from invented history (24 reflections, 94%). It is now measured from the user's own check-ins and is empty until there is one.
-* **Explanations from the model.** ⓘ splits each prediction into parts that add up exactly (Shapley values).
+* **Explanations from the model.** ⓘ splits each Clarity prediction into parts that add up exactly (Shapley values), and shows the tree branch behind each Brain Match.
 * **CSV export** (Help → *Your check-ins*), with the same columns as the training data, so real data could later replace the synthetic data.
 
 How personal learning works: the correction is the user's average miss, reduced while there are few check-ins. How much to reduce it was measured in training. On the unseen people, the average error drops from 9.5 points to 8.2 after 3 check-ins and 7.9 after 10.
@@ -131,15 +138,19 @@ Every screen and button was checked again. These did not work properly and were 
 *What it is:* it misses tasks without a known word. "Prepare the thesis defense" becomes *Steady Rhythm*.
 *What was tried:* more words, Greek words and matching only the start of words. The effort type can still be changed by hand before saving. A real fix is a text model trained on labelled task titles.
 
-**5. No alert when a session ends in the background.**
+**5. Brain Match moves in steps, and similar tasks can tie.**
+*What it is:* a decision tree gives the same answer to everything in one leaf, so a small change in clarity can change nothing, or make a match jump. Two tasks of the same type and similar length often have the same score, and then keep their order in the list.
+*What was tried:* limiting the tree's size, which makes the steps reliable but not smaller. A smooth model (neural network) was tested and was not more accurate, so the readable tree was kept.
+
+**6. No alert when a session ends in the background.**
 *What it is:* the "Time is up" message appears only inside the app.
 *What was tried:* the timer now follows the real clock, so the time is correct when you return. A notification would need the browser's permission.
 
-**6. Data stays in one browser.**
+**7. Data stays in one browser.**
 *What it is:* there is no account, so a phone and a laptop do not share tasks or check-ins, and clearing the browser data deletes them.
 *What was tried:* saving in the browser and CSV export. Syncing needs a server, and GitHub Pages hosts only static files.
 
-**7. The interface is only in English.** Requested by one HW2 reviewer. The reasons are in the [HW2 report](REPORT.md#6-προτάσεις-που-δεν-υλοποιήθηκαν).
+**8. The interface is only in English.** Requested by one HW2 reviewer. The reasons are in the [HW2 report](REPORT.md#6-προτάσεις-που-δεν-υλοποιήθηκαν).
 
 ---
 
